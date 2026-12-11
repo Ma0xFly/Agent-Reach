@@ -11,8 +11,12 @@ channel coverage after rss (#360), github (#361), web (#363),
 reddit (#364), xueqiu (#365) and v2ex (#366).
 """
 
+import json
 from pathlib import Path
 
+import pytest
+
+from agent_reach.channels import youtube as _yt
 from agent_reach.channels.youtube import YouTubeChannel
 
 
@@ -96,3 +100,50 @@ def test_project_installs_official_ytdlp_default_dependencies():
 
 
 
+
+
+# --- search: relevance vs view-count sort ---
+
+
+def _fake_search_run(monkeypatch, rows):
+    """Capture the yt-dlp argv and return the given flat-playlist JSON rows."""
+    seen = {}
+
+    def fake_run(args, timeout, cwd=None, *, retry=True):
+        seen["args"] = list(args)
+        return "\n".join(json.dumps(r) for r in rows)
+
+    monkeypatch.setattr(_yt, "_run_ytdlp", fake_run)
+    return seen
+
+
+def test_search_without_sort_uses_ytsearch(monkeypatch):
+    seen = _fake_search_run(monkeypatch, [{"id": "abc", "title": "t", "view_count": 5}])
+    items = _yt.YouTubeChannel()._ytdlp_search(query="omarchy", limit=3, timeout=5)
+    joined = " ".join(seen["args"])
+    assert "ytsearch3:omarchy" in joined
+    assert "youtube.com/results" not in joined
+    assert items[0]["raw"]["view_count"] == 5
+
+
+def test_search_sort_views_reads_results_page_with_sp_cam(monkeypatch):
+    seen = _fake_search_run(monkeypatch, [{"id": "abc", "title": "t", "view_count": 9}])
+    items = _yt.YouTubeChannel()._ytdlp_search(query="omarchy", limit=4, sort="views", timeout=5)
+    joined = " ".join(seen["args"])
+    assert "youtube.com/results" in joined
+    assert "sp=CAM" in joined
+    assert "search_query=omarchy" in joined
+    assert "ytsearch" not in joined
+    # Count is capped via --playlist-end, not the ytsearch prefix.
+    assert "--playlist-end" in seen["args"] and "4" in seen["args"]
+    assert items[0]["raw"]["view_count"] == 9
+
+
+def test_search_rejects_unknown_sort(monkeypatch):
+    from agent_reach.runtime.dispatch import run_action
+
+    monkeypatch.setattr(_yt, "_run_ytdlp", lambda *a, **k: pytest.fail("must not run"))
+    out = run_action(_yt.YouTubeChannel(), "search", {"query": "x", "sort": "date"})
+    assert out["ok"] is False
+    assert out["error"]["code"] == "BAD_INPUT"
+    assert "sort" in out["error"]["message"]

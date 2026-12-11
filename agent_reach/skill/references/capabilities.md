@@ -14,8 +14,8 @@ Read when the user asks what can be fetched or how complete a result is. Declare
 | 渠道 | 公开路径可尝试 | Reach 补充与边界 |
 |---|---|---|
 | GitHub | 公开仓库、README、Issue/PR | 仓库搜索、仓库/Issue/PR 读取和返回的评论；私有权限另行判断 |
-| YouTube | 搜索、标题、简介；原生工具可能取得部分评论及字幕正文 | search/read/subtitle/comments/channel/transcribe；comments 返回已加载评论及回复，不是完整导出；channel 只列最近视频；轨道列表不等于字幕正文，无字幕时转录依赖相应工具 |
-| B 站 | 搜索、简介；部分公开接口可返回评论及父子 ID | search/read/hot/subtitle/summary；没有统一 comments 动作；summary 需要 `summary_api_key`；字幕随视频和访问路径而异 |
+| YouTube | 搜索、标题、简介；原生工具可能取得部分评论及字幕正文 | search/read/subtitle/comments/channel/transcribe；search 可加 `--sort views` 按播放量排序；comments 返回已加载评论及回复，不是完整导出；channel 只列最近视频；轨道列表不等于字幕正文，无字幕时转录依赖相应工具 |
+| B 站 | 搜索、简介；部分公开接口可返回评论及父子 ID | search/read/hot/subtitle/summary；search 可加 `--order`（totalrank/click/stow/scores/pubdate）和 `--days N` 限定发布时间；没有统一 comments 动作；summary 需要 `summary_api_key`；字幕随视频和访问路径而异 |
 | Reddit | 搜索、正文、部分评论；某些公开 JSON 可含父子 ID | 浏览器 search/read/subreddit；登录依所选路径决定，不保证完整评论树、全部回复；不提供发评论 |
 | X/Twitter | 搜索命中的公开单帖；部分官方公开嵌入可返回全文 | search/profile/tweets/thread；单帖可读不代表回复流可读，不保证完整评论树 |
 | 小红书 | 公开列表或索引可能有笔记 ID、作者、标题，空字段不能补猜 | search/read/comments；优先 native，失败才走浏览器；文字描述、顶级评论及已加载回复；不保证全部评论，不声称理解图片/视频 |

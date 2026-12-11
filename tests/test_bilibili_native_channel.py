@@ -110,7 +110,7 @@ def test_summary_has_no_live_test():
 
 
 def test_search_native_only(monkeypatch):
-    monkeypatch.setattr(native, "search", lambda query, limit, timeout: [{"title": query}])
+    monkeypatch.setattr(native, "search", lambda query, limit, **kwargs: [{"title": query}])
     out = run_action(_channel(), "search", {"query": "Python", "limit": 2}, only_backend="native")
     assert out["ok"] is True
     assert out["backend"] == "native"
@@ -126,6 +126,54 @@ def test_search_has_no_fallback_so_a_native_failure_is_reported(monkeypatch):
     assert out["ok"] is False
     assert out["error"]["code"] == "UPSTREAM_BROKEN"
     assert [a["backend"] for a in out["meta"]["attempts"]] == ["native"]
+
+
+def test_search_forwards_order_and_days_to_native(monkeypatch):
+    seen = {}
+
+    def fake_search(*, query, limit, order=None, days=None, timeout):
+        seen.update(query=query, limit=limit, order=order, days=days)
+        return [{"title": query}]
+
+    monkeypatch.setattr(native, "search", fake_search)
+    out = run_action(
+        _channel(),
+        "search",
+        {"query": "Python", "limit": 2, "order": "stow", "days": 30},
+        only_backend="native",
+    )
+    assert out["ok"] is True
+    assert seen == {"query": "Python", "limit": 2, "order": "stow", "days": 30}
+
+
+def test_search_without_order_or_days_passes_none(monkeypatch):
+    seen = {}
+
+    def fake_search(*, query, limit, order=None, days=None, timeout):
+        seen.update(order=order, days=days)
+        return [{"title": query}]
+
+    monkeypatch.setattr(native, "search", fake_search)
+    out = run_action(_channel(), "search", {"query": "Python", "limit": 2}, only_backend="native")
+    assert out["ok"] is True
+    assert seen == {"order": None, "days": None}
+
+
+@pytest.mark.parametrize("bad", ["bogus", "hot", "view"])
+def test_search_invalid_order_is_bad_input(monkeypatch, bad):
+    monkeypatch.setattr(native, "search", lambda **kwargs: pytest.fail("must not run"))
+    out = run_action(_channel(), "search", {"query": "Python", "order": bad})
+    assert out["ok"] is False
+    assert out["error"]["code"] == "BAD_INPUT"
+    assert "order" in out["error"]["message"]
+
+
+def test_search_non_positive_days_is_bad_input(monkeypatch):
+    monkeypatch.setattr(native, "search", lambda **kwargs: pytest.fail("must not run"))
+    out = run_action(_channel(), "search", {"query": "Python", "days": 0})
+    assert out["ok"] is False
+    assert out["error"]["code"] == "BAD_INPUT"
+    assert "days" in out["error"]["message"]
 
 
 def test_read_404_stops_before_native(monkeypatch):

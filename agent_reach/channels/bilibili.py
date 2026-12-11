@@ -16,6 +16,7 @@ Chrome cookie jar. Reach never logs in on the user's behalf.
 import json
 import re
 import urllib.request
+from typing import Optional
 from urllib.parse import urlsplit
 
 from agent_reach.runtime.result import (
@@ -31,6 +32,8 @@ from agent_reach.runtime.run import http_request
 from .base import Action, Channel, Param
 
 _BV_RE = re.compile(r"BV[0-9A-Za-z]{10}")
+#: Valid `--order` values for search (the WBI endpoint's sort keys).
+_SEARCH_ORDERS = ("totalrank", "click", "stow", "scores", "pubdate")
 _BV_HINT = "target must be a BV id or a bilibili.com / b23.tv video link"
 _BILI_LOGIN_HINT = (
     "Bilibili subtitles need a login. Put SESSDATA in ~/.agent-reach/config.yaml "
@@ -118,6 +121,20 @@ class BilibiliChannel(Channel):
             (
                 Param("query", "what to search for"),
                 Param("limit", "max results", required=False, type=int, default=5),
+                Param(
+                    "order",
+                    "sort order: totalrank (default), click, stow, scores, pubdate",
+                    required=False,
+                    type=str,
+                    default="",
+                ),
+                Param(
+                    "days",
+                    "only videos published in the last N days (positive integer)",
+                    required=False,
+                    type=int,
+                    default=None,
+                ),
             ),
             (("native", "_native_search"),),
             live_test={"query": "Python", "limit": 2},
@@ -209,12 +226,37 @@ class BilibiliChannel(Channel):
 
         return host_matches(url, "bilibili.com", "b23.tv")
 
+    def validate_params(self, action: str, params: dict) -> None:
+        if action != "search":
+            return
+        order = params.get("order")
+        if order and order not in _SEARCH_ORDERS:
+            raise ReachError(
+                BAD_INPUT,
+                f"order must be one of: {', '.join(_SEARCH_ORDERS)}",
+            )
+        days = params.get("days")
+        # `days` is already an int here (dispatch coerces it); reject zero and
+        # negatives so a bad window fails before any network request.
+        if days is not None and days < 1:
+            raise ReachError(BAD_INPUT, "days must be a positive integer")
+
     # ── unified entry backends ──
 
-    def _native_search(self, *, query: str, limit: int, timeout: float) -> list:
+    def _native_search(
+        self,
+        *,
+        query: str,
+        limit: int,
+        order: str = "",
+        days: Optional[int] = None,
+        timeout: float,
+    ) -> list:
         from agent_reach.native import bilibili as native
 
-        return native.search(query=query, limit=limit, timeout=timeout)
+        return native.search(
+            query=query, limit=limit, order=order or None, days=days, timeout=timeout
+        )
 
     def _native_read(self, *, target: str, timeout: float) -> list:
         from agent_reach.native import bilibili as native

@@ -384,8 +384,19 @@ def sign_wbi_params(params: dict, img_key: str, sub_key: str, wts: Optional[str]
 # ── search / read ──
 
 
-def search_videos(query: str, limit: int = 5, *, timeout: float = DEFAULT_TIMEOUT) -> list:
-    """Search videos through the WBI endpoint; returns raw result rows."""
+def search_videos(
+    query: str,
+    limit: int = 5,
+    *,
+    order: Optional[str] = None,
+    days: Optional[int] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> list:
+    """Search videos through the WBI endpoint; returns raw result rows.
+
+    ``order`` and ``days`` are optional: when omitted the request is identical
+    to the original default-sorted search, so existing callers are unaffected.
+    """
     limit = max(1, int(limit))
     cookies = _resolve_cookies()
     image, sub = get_wbi_keys(timeout=timeout, cookies=cookies)
@@ -395,6 +406,17 @@ def search_videos(query: str, limit: int = 5, *, timeout: float = DEFAULT_TIMEOU
         "page": 1,
         "page_size": limit,
     }
+    if order:
+        # The endpoint sorts by this value; only add it when the caller asked,
+        # so the default ranking (totalrank) is unchanged.
+        params["order"] = str(order)
+    if days is not None:
+        # pubtime_*_s bound the publish time in Unix seconds. The window is
+        # "now - days" .. "now" so the newest allowed result is the current
+        # moment; without `days` neither bound is sent.
+        now = int(time.time())
+        params["pubtime_begin_s"] = str(now - int(days) * 86400)
+        params["pubtime_end_s"] = str(now)
     signed = sign_wbi_params(params, image, sub)
     payload = fetch_json(
         f"{API}/x/web-interface/wbi/search/type?{signed}",
@@ -845,8 +867,15 @@ def _parse_bool(value: Any, default: bool = True) -> bool:
     raise ReachError(BAD_INPUT, "timestamps must be true or false")
 
 
-def search(query: str, limit: int = 5, *, timeout: float = DEFAULT_TIMEOUT) -> list:
-    rows = search_videos(query, limit=limit, timeout=timeout)
+def search(
+    query: str,
+    limit: int = 5,
+    *,
+    order: Optional[str] = None,
+    days: Optional[int] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> list:
+    rows = search_videos(query, limit=limit, order=order, days=days, timeout=timeout)
     return [search_item(row) for row in rows]
 
 

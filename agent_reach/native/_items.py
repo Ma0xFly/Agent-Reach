@@ -91,6 +91,13 @@ def search_item(row: Dict[str, Any]) -> dict:
         for key in ("bvid", "aid", "author", "pubdate", "play", "pic", "duration", "type")
         if row.get(key) is not None
     }
+    # Interaction counts the search row also carries. Only add a field when the
+    # value is a real number: an empty/absent count must not appear as a fake 0.
+    for key in ("like", "favorites", "review", "danmaku"):
+        value = row.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        raw[key] = value
     return make_item(
         title=_strip_html(row.get("title")),
         url=url,

@@ -126,6 +126,7 @@ agent-reach check [渠道] [--text]      # 联网实测每个动作
 ```bash
 # B站：搜索 / 视频信息 / 热门 / 字幕（挑 P 和语言）/ AI 总结
 agent-reach bilibili search "车联网" --limit 5
+agent-reach bilibili search "车联网" --order stow --days 30   # 按最多收藏、只看最近 30 天（order: totalrank/click/stow/scores/pubdate）
 agent-reach bilibili read BV1hL4y1E7A1
 agent-reach bilibili subtitle BV1hL4y1E7A1 --part 2 --language ai-en --timestamps false
 agent-reach bilibili summary BV1hL4y1E7A1 --model deepseek/deepseek-v4-flash
@@ -141,6 +142,7 @@ agent-reach douyin read "<视频链接>"
 
 # YouTube：信息 / 搜索 / 字幕 / 评论 / 频道列表
 agent-reach youtube search "车联网 security" --limit 5
+agent-reach youtube search "omarchy" --limit 10 --sort views   # 按播放量排序
 agent-reach youtube subtitle jNQXAC9IVRw --lang zh-Hans,zh,en
 agent-reach youtube comments jNQXAC9IVRw --limit 20
 agent-reach youtube channel @veritasium --limit 10

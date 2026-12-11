@@ -251,6 +251,79 @@ def test_search_error_code_is_mapped(monkeypatch):
     assert exc.value.code == "UPSTREAM_BROKEN"
 
 
+def _capture_search_url(monkeypatch):
+    """Patch the network so a search returns one row and its URL is captured."""
+    native = _native()
+    seen = {}
+    monkeypatch.setattr(
+        native, "get_wbi_keys", lambda *, timeout, cookies=None: ("i" * 32, "s" * 32)
+    )
+
+    def fake_fetch(url, params=None, *, timeout, cookies=None, action="read", check_code=True):
+        seen["url"] = url
+        return {"code": 0, "data": {"result": [{"bvid": BV, "title": "t", "author": "a"}]}}
+
+    monkeypatch.setattr(native, "fetch_json", fake_fetch)
+    return native, seen
+
+
+def test_search_without_order_or_days_sends_neither_param(monkeypatch):
+    native, seen = _capture_search_url(monkeypatch)
+    native.search("Python", limit=1, timeout=5)
+    assert "order=" not in seen["url"]
+    assert "pubtime_begin_s=" not in seen["url"]
+    assert "pubtime_end_s=" not in seen["url"]
+
+
+def test_search_passes_order_and_days_as_signed_params(monkeypatch):
+    native, seen = _capture_search_url(monkeypatch)
+    native.search("Python", limit=1, order="stow", days=30, timeout=5)
+    assert "order=stow" in seen["url"]
+    # days=30 becomes a "now - 30d" .. "now" window in Unix seconds.
+    import re
+
+    begin = int(re.search(r"pubtime_begin_s=(\d+)", seen["url"]).group(1))
+    end = int(re.search(r"pubtime_end_s=(\d+)", seen["url"]).group(1))
+    assert end - begin == 30 * 86400
+
+
+def test_search_item_exposes_interaction_counts(monkeypatch):
+    native = _native()
+    monkeypatch.setattr(
+        native, "get_wbi_keys", lambda *, timeout, cookies=None: ("i" * 32, "s" * 32)
+    )
+
+    def fake_fetch(url, params=None, *, timeout, cookies=None, action="read", check_code=True):
+        return {
+            "code": 0,
+            "data": {
+                "result": [
+                    {
+                        "bvid": BV,
+                        "title": "t",
+                        "author": "a",
+                        "play": 100,
+                        "like": 10,
+                        "favorites": 5,
+                        "review": 3,
+                        "danmaku": 2,
+                    },
+                    # Empty counts must not appear as fake zeros.
+                    {"bvid": "BV2", "title": "t2", "author": "b", "like": "", "review": None},
+                ]
+            },
+        }
+
+    monkeypatch.setattr(native, "fetch_json", fake_fetch)
+    items = native.search("Python", limit=2, timeout=5)
+    raw = items[0]["raw"]
+    assert raw["like"] == 10 and raw["favorites"] == 5
+    assert raw["review"] == 3 and raw["danmaku"] == 2
+    second = items[1]["raw"]
+    assert "like" not in second and "review" not in second
+
+
+
 def test_sign_wbi_params_is_deterministic_and_contains_signature():
     native = _native()
     signed = native.sign_wbi_params(

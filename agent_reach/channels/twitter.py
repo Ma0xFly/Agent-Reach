@@ -11,12 +11,39 @@ _TWITTER_LOGIN_HINT = (
     "Ask the user to log in to x.com in the Agent Reach dedicated browser. Never log in on their behalf."
 )
 
+#: OpenCLI's per-tweet row names the counts differently per command
+#: (`search` exposes only `likes`; `tweets` also has `retweets`/`replies`).
+#: Map them to stable `*_count` keys so agents can read one shape everywhere.
+_COUNT_KEYS = (
+    ("likes", "like_count"),
+    ("retweets", "retweet_count"),
+    ("replies", "reply_count"),
+)
+
+
+def _add_count_fields(items: list) -> list:
+    """Copy OpenCLI's raw counts into normalized `*_count` keys on each item.
+
+    A count that OpenCLI did not return (or returned as a non-number) is left
+    out, so a missing field never shows up as a fake 0.
+    """
+    for item in items:
+        raw = item.get("raw")
+        if not isinstance(raw, dict):
+            continue
+        for source, target in _COUNT_KEYS:
+            value = raw.get(source)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            raw[target] = value
+    return items
+
 
 def _x(args, timeout: float) -> list:
     items = opencli_items(opencli_call("twitter", list(args), timeout=timeout, login_hint=_TWITTER_LOGIN_HINT))
     if not items:
         raise ReachError(UPSTREAM_BROKEN, "OpenCLI finished but returned no items")
-    return items
+    return _add_count_fields(items)
 
 
 class TwitterChannel(Channel):

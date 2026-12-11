@@ -230,6 +230,13 @@ class YouTubeChannel(Channel):
             (
                 Param("query", "what to search for"),
                 Param("limit", "max results", required=False, type=int, default=5),
+                Param(
+                    "sort",
+                    "sort order: omit for relevance, 'views' for most-viewed first",
+                    required=False,
+                    type=str,
+                    default="",
+                ),
             ),
             (("yt-dlp", "_ytdlp_search"),),
             live_test={"query": "python tutorial", "limit": 2},
@@ -289,6 +296,10 @@ class YouTubeChannel(Channel):
             _channel_url(params["target"])
             if not 1 <= params["limit"] <= 50:
                 raise ReachError(BAD_INPUT, "limit must be between 1 and 50 videos")
+        elif action == "search":
+            sort = params.get("sort")
+            if sort and sort != "views":
+                raise ReachError(BAD_INPUT, "sort must be 'views'")
 
     # ── unified entry backends ──
 
@@ -306,8 +317,21 @@ class YouTubeChannel(Channel):
             )
         ]
 
-    def _ytdlp_search(self, *, query: str, limit: int, timeout: float) -> list:
-        out = _run_ytdlp(["--flat-playlist", "--dump-json", f"ytsearch{limit}:{query}"], timeout)
+    def _ytdlp_search(self, *, query: str, limit: int, sort: str = "", timeout: float) -> list:
+        if sort == "views":
+            # `sp=CAM` is YouTube's "sort by view count" filter. yt-dlp reads the
+            # results page as a playlist, so the count is capped with
+            # --playlist-end instead of the ytsearch<count>: prefix.
+            search_url = (
+                "https://www.youtube.com/results?"
+                + urlencode({"search_query": query, "sp": "CAM"})
+            )
+            out = _run_ytdlp(
+                ["--flat-playlist", "--dump-json", "--playlist-end", str(limit), search_url],
+                timeout,
+            )
+        else:
+            out = _run_ytdlp(["--flat-playlist", "--dump-json", f"ytsearch{limit}:{query}"], timeout)
         items = []
         for line in out.splitlines():
             if not line.strip():
