@@ -148,6 +148,45 @@ def test_stale_evidence_is_discarded_before_pausing():
     assert ch._native.call_count == 5
 
 
+def test_evidence_window_starts_at_the_first_failure(monkeypatch):
+    ch = TargetChannel()
+    ch._native = Mock(side_effect=_always_fails(TIMEOUT))
+    clock = {"seconds": 0.0}
+
+    monkeypatch.setattr(state, "now", lambda: f"t{clock['seconds']}")
+    monkeypatch.setattr(state, "age_seconds",
+                        lambda iso: clock["seconds"] - float(iso[1:]) if isinstance(iso, str) else float("inf"))
+
+    def fail_at(seconds, target):
+        clock["seconds"] = seconds
+        return run_action(ch, "read", {"target": target})
+
+    # A at t=0 and B at t=250 both count; C at t=500 is 500s after A, so the
+    # chain is stale. Buggy code would refresh `at` on B and pause at C.
+    assert not fail_at(0, "A")["meta"]["attempts"][0].get("skipped")
+    assert not fail_at(250, "B")["meta"]["attempts"][0].get("skipped")
+    c = fail_at(500, "C")
+    assert not c["meta"]["attempts"][0].get("skipped")
+    assert "paused" not in c["error"]
+    saved = state.load()
+    assert saved["backend_failures"]["fixture"]["read"]["native"]["at"] == "t500"
+    assert "native" not in saved.get("backend_health", {}).get("fixture", {}).get("read", {})
+    assert ch._native.call_count == 3
+
+    # D and E complete a fresh chain from t=500; E earns the pause and moves the
+    # evidence window to the pause time so a half-open retry gets a full window.
+    assert not fail_at(501, "D")["meta"]["attempts"][0].get("skipped")
+    assert not fail_at(502, "E")["meta"]["attempts"][0].get("skipped")
+    saved = state.load()
+    assert saved["backend_health"]["fixture"]["read"]["native"]["at"] == "t502"
+    assert saved["backend_failures"]["fixture"]["read"]["native"]["at"] == "t502"
+
+    f = fail_at(503, "F")
+    assert f["meta"]["attempts"][0]["skipped"] is True
+    assert f["error"]["paused"] is True
+    assert ch._native.call_count == 5
+
+
 def test_need_setup_pauses_immediately():
     ch = TargetChannel()
     ch._native = Mock(side_effect=_always_fails(NEED_SETUP))

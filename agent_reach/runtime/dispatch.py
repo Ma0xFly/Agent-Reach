@@ -131,6 +131,10 @@ def _target_key(clean: Dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
+def _pause_record(error: ReachError, at: str, fingerprint: Optional[str]) -> dict:
+    return {"code": error.code, "at": at, "fingerprint": fingerprint}
+
+
 def _remember(channel: Channel, action: Action, backend: str, error: Optional[ReachError],
               clean: Dict[str, Any]) -> None:
     signature, stamp = _fingerprint(channel), state.now()
@@ -144,26 +148,31 @@ def _remember(channel: Channel, action: Action, backend: str, error: Optional[Re
         elif error.code in BACKEND_PAUSE_SECONDS:
             # 缺依赖与目标无关；action 没有 required 参数时调用方也没指定目标，一次失败就是后端级证据。
             if error.code == NEED_SETUP or not any(p.required for p in action.params):
-                health[backend] = {"code": error.code, "at": stamp, "fingerprint": signature}
+                health[backend] = _pause_record(error, stamp, signature)
             else:
                 evidence = failures.get(backend)
                 targets: List[str] = []
+                # 窗口从证据链的第一次失败算起，后续失败不延长它；超龄就从这次失败重新累计。
+                evidence_at = stamp
                 if isinstance(evidence, dict) and evidence.get("fingerprint") == signature:
-                    evidence_at = evidence.get("at")
-                    if (isinstance(evidence_at, str)
-                            and state.age_seconds(evidence_at) <= PAUSE_EVIDENCE_WINDOW_SECONDS):
+                    saved_at = evidence.get("at")
+                    if (isinstance(saved_at, str)
+                            and state.age_seconds(saved_at) <= PAUSE_EVIDENCE_WINDOW_SECONDS):
+                        evidence_at = saved_at
                         targets = list(evidence.get("targets") or [])
                 key = _target_key(clean)
-                # 同一目标反复失败只算一次；旧目标滑出窗口后从零重新累计。
+                # 同一目标反复失败只算一次。
                 if key not in targets:
                     targets.append(key)
                 targets = targets[-PAUSE_AFTER_DISTINCT_TARGETS:]
-                # 只存目标哈希，不存 query / URL / Cookie / 上游原文。
-                failures[backend] = {"code": error.code, "at": stamp,
+                # Store diagnostics only; no query, result, Cookie, or upstream raw text.
+                failures[backend] = {"code": error.code, "at": evidence_at,
                                      "fingerprint": signature, "targets": targets}
                 if len(targets) >= PAUSE_AFTER_DISTINCT_TARGETS:
-                    # 保留证据（半开）：TTL 过期后的第一次真实失败可以立即重新暂停。
-                    health[backend] = {"code": error.code, "at": stamp, "fingerprint": signature}
+                    # 保留证据（半开）：TTL 过期后的第一次真实失败可以立即重新暂停；
+                    # 暂停时窗口重置到现在，半开重试也有完整的 300 秒。
+                    failures[backend]["at"] = stamp
+                    health[backend] = _pause_record(error, stamp, signature)
         if error is not None and error.code == RATE_LIMITED:
             saved.setdefault("cooldowns", {})[channel.name] = {
                 "code": RATE_LIMITED, "message": "Platform reported a rate limit", "at": stamp}

@@ -182,10 +182,13 @@ def test_technical_pause_expires_when_configuration_changes(monkeypatch):
     ch = SearchChannel()
     ch.first = lambda **kwargs: (_ for _ in ()).throw(ReachError("UPSTREAM_BROKEN", "failed"))
     ch.second = lambda **kwargs: [{"title": "fallback"}]
-    run_action(ch, "search", {"query": "one"})
+    for query in ("one", "two", "three"):
+        assert run_action(ch, "search", {"query": query})["backend"] == "second"
+    paused = run_action(ch, "search", {"query": "four"})
+    assert paused["meta"]["attempts"][0]["skipped"] is True
     signature[0] = "new"
     ch.first = lambda **kwargs: [{"title": "repaired"}]
-    assert run_action(ch, "search", {"query": "two"})["backend"] == "first"
+    assert run_action(ch, "search", {"query": "five"})["backend"] == "first"
 
 
 def test_cached_failure_does_not_hide_a_new_fallback_error():
