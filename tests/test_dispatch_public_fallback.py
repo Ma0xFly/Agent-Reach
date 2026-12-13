@@ -168,8 +168,10 @@ def test_868_final_error_still_never_falls_back(monkeypatch):
 
 
 def test_868_paused_site_backend_still_falls_back(monkeypatch):
-    """A second search inside the opencli pause window must not lose the public route."""
+    """A search after the opencli pause has been earned must not lose the public route."""
     _added_reddit()
+    # Pacing is orthogonal to pause scope; keep the three real calls fast.
+    monkeypatch.setattr("agent_reach.runtime.dispatch.BROWSER_SEARCH_INTERVAL", 0)
     calls = []
 
     def opencli_search(self, **kwargs):
@@ -181,8 +183,9 @@ def test_868_paused_site_backend_still_falls_back(monkeypatch):
         make_item(title="Python thread", url="https://www.reddit.com/r/python/comments/abc/test_post",
                   text="A public reddit thread about python testing and mocks."),
     ]))
-    run_action(RedditChannel(), "search", {"query": "something", "limit": 2})
-    out = run_action(RedditChannel(), "search", {"query": "something", "limit": 2})
-    assert len(calls) == 1
+    for query in ("one", "two", "three"):
+        run_action(RedditChannel(), "search", {"query": query, "limit": 2})
+    out = run_action(RedditChannel(), "search", {"query": "four", "limit": 2})
+    assert len(calls) == 3
     assert out["ok"] and out["backend"] == "public-web"
     assert out["meta"]["attempts"][0]["skipped"] is True
