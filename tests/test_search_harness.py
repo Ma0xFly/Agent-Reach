@@ -161,17 +161,19 @@ def test_failed_backend_is_remembered_and_explicit_diagnostic_recovers():
 
     ch.first = fail
     ch.second = lambda **kwargs: [{"title": "fallback"}]
-    assert run_action(ch, "search", {"query": "one"})["backend"] == "second"
-    again = run_action(ch, "search", {"query": "two"})
-    assert again["backend"] == "second" and calls == ["first"]
-    assert again["meta"]["attempts"][0]["skipped"] is True
+    for query in ("one", "two", "three"):
+        assert run_action(ch, "search", {"query": query})["backend"] == "second"
+    assert calls == ["first", "first", "first"]
     saved = state.load()["backend_health"]["fixture"]["search"]["first"]
     assert set(saved) == {"code", "at", "fingerprint"}
     assert saved["code"] == "TIMEOUT"
+    again = run_action(ch, "search", {"query": "four"})
+    assert again["backend"] == "second" and calls == ["first", "first", "first"]
+    assert again["meta"]["attempts"][0]["skipped"] is True
     ch.first = lambda **kwargs: [{"title": "recovered"}]
-    assert run_action(ch, "search", {"query": "three"}, only_backend="first")["ok"]
+    assert run_action(ch, "search", {"query": "five"}, only_backend="first")["ok"]
     assert "first" not in state.load()["backend_health"]["fixture"]["search"]
-    assert run_action(ch, "search", {"query": "four"})["backend"] == "first"
+    assert run_action(ch, "search", {"query": "six"})["backend"] == "first"
 
 
 def test_technical_pause_expires_when_configuration_changes(monkeypatch):
@@ -190,9 +192,10 @@ def test_cached_failure_does_not_hide_a_new_fallback_error():
     ch = SearchChannel()
     ch.first = lambda **kwargs: (_ for _ in ()).throw(ReachError("TIMEOUT", "old failure"))
     ch.second = lambda **kwargs: [{"title": "fallback"}]
-    run_action(ch, "search", {"query": "one"})
+    for query in ("one", "two", "three"):
+        run_action(ch, "search", {"query": query})
     ch.second = lambda **kwargs: (_ for _ in ()).throw(ReachError("UPSTREAM_BROKEN", "current failure"))
-    out = run_action(ch, "search", {"query": "two"})
+    out = run_action(ch, "search", {"query": "four"})
     assert out["meta"]["attempts"][0]["skipped"]
     assert out["error"]["message"] == "current failure"
 
@@ -203,11 +206,15 @@ def test_technical_pause_expires_without_affecting_other_actions():
     ch.first = lambda **kwargs: (_ for _ in ()).throw(ReachError("TIMEOUT", "failed"))
     ch.second = lambda **kwargs: [{"title": "fallback"}]
     run_action(ch, "search", {"query": "one"})
+    assert "first" not in state.load()["backend_health"]["fixture"]["search"]
+    run_action(ch, "search", {"query": "two"})
+    run_action(ch, "search", {"query": "three"})
+    assert state.load()["backend_health"]["fixture"]["search"]["first"]["code"] == "TIMEOUT"
     ch.first = lambda **kwargs: [{"title": "now working"}]
     assert run_action(ch, "read", {"target": "https://example.test"})["backend"] == "first"
     state.mutate(lambda data: data["backend_health"]["fixture"]["search"]["first"].__setitem__(
         "at", "2020-01-01T00:00:00Z"))
-    assert run_action(ch, "search", {"query": "two"})["backend"] == "first"
+    assert run_action(ch, "search", {"query": "four"})["backend"] == "first"
 
 
 def test_direct_dispatch_cannot_bypass_confirmed_platform_cooldown():
