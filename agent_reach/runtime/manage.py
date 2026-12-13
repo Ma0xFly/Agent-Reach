@@ -355,7 +355,7 @@ def remove(name: str) -> dict:
         saved["checks"].pop(name, None)
         if ch.level == "default" and name not in saved["removed_defaults"]:
             saved["removed_defaults"].append(name)
-        for key in ("reuse_sources", "setup_failures", "backend_health", "cooldowns"):
+        for key in ("reuse_sources", "setup_failures", "backend_health", "backend_failures", "cooldowns"):
             saved.get(key, {}).pop(name, None)
         saved.setdefault("session_revisions", {})[name] = state.now()
     state.mutate(forget)
