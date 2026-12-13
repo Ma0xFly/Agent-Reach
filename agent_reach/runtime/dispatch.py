@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from contextlib import nullcontext
@@ -28,6 +30,16 @@ DEFAULT_TIMEOUT = 30.0
 BROWSER_SEARCH_INTERVAL = 10.0
 BACKEND_PAUSE_SECONDS = {TIMEOUT: 60, UPSTREAM_BROKEN: 120, NEED_SETUP: 60}
 RATE_LIMIT_SECONDS = 3600
+PAUSE_AFTER_DISTINCT_TARGETS = 3
+PAUSE_EVIDENCE_WINDOW_SECONDS = 300
+
+
+class _PausedError(ReachError):
+    """A skipped backend's cached error; `retry_after_seconds` tells the caller when to try again."""
+
+    def __init__(self, code: str, message: str, retry_after_seconds: int) -> None:
+        super().__init__(code, message)
+        self.retry_after_seconds = retry_after_seconds
 
 
 def find_action(channel: Channel, name: str) -> Optional[Action]:
@@ -114,16 +126,53 @@ def backend_pause(channel: Channel, action: str, backend: str) -> Optional[dict]
             "message": f"{backend} is temporarily paused after {saved['code']}; retry later"}
 
 
-def _remember(channel: Channel, action: str, backend: str, error: Optional[ReachError]) -> None:
+def _target_key(clean: Dict[str, Any]) -> str:
+    payload = json.dumps(clean, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def _pause_record(error: ReachError, at: str, fingerprint: Optional[str]) -> dict:
+    return {"code": error.code, "at": at, "fingerprint": fingerprint}
+
+
+def _remember(channel: Channel, action: Action, backend: str, error: Optional[ReachError],
+              clean: Dict[str, Any]) -> None:
     signature, stamp = _fingerprint(channel), state.now()
 
     def change(saved):
-        health = saved.setdefault("backend_health", {}).setdefault(channel.name, {}).setdefault(action, {})
+        health = saved.setdefault("backend_health", {}).setdefault(channel.name, {}).setdefault(action.name, {})
+        failures = saved.setdefault("backend_failures", {}).setdefault(channel.name, {}).setdefault(action.name, {})
         if error is None:
             health.pop(backend, None)
+            failures.pop(backend, None)
         elif error.code in BACKEND_PAUSE_SECONDS:
-            # Store diagnostics only; no query, result, Cookie, or upstream raw text.
-            health[backend] = {"code": error.code, "at": stamp, "fingerprint": signature}
+            # 缺依赖与目标无关；action 没有 required 参数时调用方也没指定目标，一次失败就是后端级证据。
+            if error.code == NEED_SETUP or not any(p.required for p in action.params):
+                health[backend] = _pause_record(error, stamp, signature)
+            else:
+                evidence = failures.get(backend)
+                targets: List[str] = []
+                # 窗口从证据链的第一次失败算起，后续失败不延长它；超龄就从这次失败重新累计。
+                evidence_at = stamp
+                if isinstance(evidence, dict) and evidence.get("fingerprint") == signature:
+                    saved_at = evidence.get("at")
+                    if (isinstance(saved_at, str)
+                            and state.age_seconds(saved_at) <= PAUSE_EVIDENCE_WINDOW_SECONDS):
+                        evidence_at = saved_at
+                        targets = list(evidence.get("targets") or [])
+                key = _target_key(clean)
+                # 同一目标反复失败只算一次。
+                if key not in targets:
+                    targets.append(key)
+                targets = targets[-PAUSE_AFTER_DISTINCT_TARGETS:]
+                # Store diagnostics only; no query, result, Cookie, or upstream raw text.
+                failures[backend] = {"code": error.code, "at": evidence_at,
+                                     "fingerprint": signature, "targets": targets}
+                if len(targets) >= PAUSE_AFTER_DISTINCT_TARGETS:
+                    # 保留证据（半开）：TTL 过期后的第一次真实失败可以立即重新暂停；
+                    # 暂停时窗口重置到现在，半开重试也有完整的 300 秒。
+                    failures[backend]["at"] = stamp
+                    health[backend] = _pause_record(error, stamp, signature)
         if error is not None and error.code == RATE_LIMITED:
             saved.setdefault("cooldowns", {})[channel.name] = {
                 "code": RATE_LIMITED, "message": "Platform reported a rate limit", "at": stamp}
@@ -255,7 +304,8 @@ def run_action(
             if paused:
                 attempts.append({"backend": label, "result": paused["code"], "skipped": True,
                                  "retry_after_seconds": paused["retry_after_seconds"], "message": paused["message"]})
-                cached_errors.append(ReachError(paused["code"], paused["message"]))
+                cached_errors.append(_PausedError(paused["code"], paused["message"],
+                                                  paused["retry_after_seconds"]))
                 continue
             if clock.remaining() <= 0:
                 attempts.append({"backend": label, "result": TIMEOUT})
@@ -278,12 +328,12 @@ def run_action(
                     err = classify(exc)
                     attempts.append({"backend": label, "result": err.code, "message": err.message})
                     errors.append(err)
-                    _remember(channel, action_name, label, err)
+                    _remember(channel, action, label, err, clean)
                     if err.code in FINAL_CODES:
                         break
                     continue
             attempts.append({"backend": label, "result": "ok"})
-            _remember(channel, action_name, label, None)
+            _remember(channel, action, label, None, clean)
             return envelope(
                 channel=channel.name,
                 action=action_name,
@@ -320,10 +370,15 @@ def run_action(
     errors = errors or cached_errors
     final = next((e for e in errors if e.code in FINAL_CODES), None)
     err = final or (_pick_error(errors) if errors else ReachError(BAD_INPUT, f"no backend named '{only_backend}'"))
-    return envelope(
+    out = envelope(
         channel=channel.name,
         action=action_name,
         elapsed_ms=elapsed(),
         attempts=attempts,
         error=err,
     )
+    # 只有最终错误就是那条缓存暂停错误时才标记；真实错误优先，不误报 paused。
+    if isinstance(err, _PausedError) and any(err is cached for cached in cached_errors):
+        out["error"]["paused"] = True
+        out["error"]["retry_after_seconds"] = err.retry_after_seconds
+    return out
