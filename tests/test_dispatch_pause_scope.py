@@ -229,3 +229,35 @@ def test_success_clears_pause_and_evidence():
     ch._native = Mock(return_value=[{"title": "ok"}])
     assert run_action(ch, "read", {"target": "t6"})["ok"] is True
     assert ch._native.call_count == 1
+
+
+def test_first_real_failure_after_expiry_rearms_the_pause_immediately():
+    ch = TargetChannel()
+    ch._native = Mock(side_effect=_always_fails(TIMEOUT))
+
+    for target in ("t1", "t2", "t3"):
+        assert not run_action(ch, "read", {"target": target})["meta"]["attempts"][0].get("skipped")
+    assert ch._native.call_count == 3
+
+    fourth = run_action(ch, "read", {"target": "t4"})
+    assert fourth["meta"]["attempts"][0]["skipped"] is True
+    assert fourth["error"]["paused"] is True
+
+    # Half-open: only the pause TTL expires; the retained evidence stays fresh.
+    def age_pause(saved):
+        saved["backend_health"]["fixture"]["read"]["native"]["at"] = "2020-01-01T00:00:00Z"
+
+    state.mutate(age_pause)
+    evidence_at = state.load()["backend_failures"]["fixture"]["read"]["native"]["at"]
+    assert evidence_at != "2020-01-01T00:00:00Z"
+    calls_before = ch._native.call_count
+
+    fifth = run_action(ch, "read", {"target": "t5"})
+    assert "skipped" not in fifth["meta"]["attempts"][0]
+    assert "paused" not in fifth["error"]
+    assert ch._native.call_count == calls_before + 1
+
+    sixth = run_action(ch, "read", {"target": "t6"})
+    assert sixth["meta"]["attempts"][0]["skipped"] is True
+    assert sixth["error"]["paused"] is True
+    assert ch._native.call_count == calls_before + 1

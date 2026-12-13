@@ -201,6 +201,7 @@ def test_cached_failure_does_not_hide_a_new_fallback_error():
     out = run_action(ch, "search", {"query": "four"})
     assert out["meta"]["attempts"][0]["skipped"]
     assert out["error"]["message"] == "current failure"
+    assert "paused" not in out["error"]
 
 
 def test_technical_pause_expires_without_affecting_other_actions():

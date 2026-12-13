@@ -287,6 +287,32 @@ def test_default_channel_can_be_removed_and_stays_removed(env):
     assert state.load()["removed_defaults"] == [] and _status("vid") == "unverified"
 
 
+def test_remove_forgets_backend_evidence_for_only_that_channel(env):
+    manage.add("bili")
+    health = {
+        "bili": {"search": {"b": {"code": "TIMEOUT", "at": "2026-01-31T00:00:00Z", "fingerprint": "fp-bili"}}},
+        "vid": {"search": {"b": {"code": "UPSTREAM_BROKEN", "at": "2026-01-31T00:00:00Z",
+                                 "fingerprint": "fp-vid"}}},
+    }
+    failures = {
+        "bili": {"search": {"b": {"code": "TIMEOUT", "at": "2026-01-31T00:00:00Z", "fingerprint": "fp-bili",
+                                  "targets": ["0123456789abcdef"]}}},
+        "vid": {"search": {"b": {"code": "UPSTREAM_BROKEN", "at": "2026-01-31T00:00:00Z",
+                                 "fingerprint": "fp-vid", "targets": ["fedcba9876543210"]}}},
+    }
+
+    def seed(saved):
+        saved["backend_health"] = health
+        saved["backend_failures"] = failures
+
+    state.mutate(seed)
+    assert manage.remove("bili")["removed"] is True
+    saved = state.load()
+    assert "bili" not in saved["backend_health"] and "bili" not in saved["backend_failures"]
+    assert saved["backend_health"]["vid"] == health["vid"]
+    assert saved["backend_failures"]["vid"] == failures["vid"]
+
+
 # ── sync / update ──
 
 
